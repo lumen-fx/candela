@@ -105,7 +105,7 @@ Two commands, in the Command Palette:
 - **Candela: Show Language Server Output** opens the server's output channel.
 
 A script that imports a package no manifest lists, such as the module a host
-program ships (`import "engine" { * };`), needs the server to know where it
+program ships (`import "engine";`), needs the server to know where it
 is. Name it in `candela.importRoots`, a map from the name the script imports
 to the package's directory or its `.cdl` file:
 
