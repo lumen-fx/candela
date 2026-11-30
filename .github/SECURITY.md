@@ -2,10 +2,9 @@
 
 ## Supported versions
 
-Candela is pre-1.0 and the current version is 0.0.3. Only the latest release is
-supported: fixes land on `main` and ship in the next tagged release, and there
-are no backports to earlier versions. Reproduce on the latest release before
-reporting.
+Candela is in beta. Only the latest release is supported: fixes land on `main`
+and ship in the next tagged release, and there are no backports to earlier
+versions. Reproduce on the latest release before reporting.
 
 This covers the `candela` toolchain in this repository: the `candela` compiler
 and runner, the `candela-vm` runtime, and the `candela-lsp` language server.

@@ -125,8 +125,8 @@ artifacts and LuaJIT's JIT, the programs, and how to run them yourself.
 
 ## Limitations
 
-candela is pre-1.0 and the language is not stable; expect breaking changes
-between releases. The REPL re-runs the whole session on every line, which
+candela is in beta: the language is not stable yet, and a release can break
+programs; its migration notes say what changed. The REPL re-runs the whole session on every line, which
 repeats any side effects earlier lines had.
 
 ## Documentation
