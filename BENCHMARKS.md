@@ -10,7 +10,7 @@ its JIT disabled (`-joff`) and enabled. Each benchmark is the same workload
 written three times, once per language, so the runs are directly comparable.
 The two LuaJIT programs that differ say so in their sections.
 
-Candela is still experimental, so treat any figure you measure as a snapshot of
+Candela is in beta and still changing, so treat any figure you measure as a snapshot of
 the commit you measured.
 
 ## Results
