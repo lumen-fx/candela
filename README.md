@@ -108,20 +108,23 @@ Run `candela` with no arguments for a REPL.
 
 ## Performance
 
-Median wall-clock time in milliseconds for `candela file.cdl`, against Python 3
-and LuaJIT with its JIT off, on an Intel Core i9-12900K. Lower is faster.
+Median wall-clock time in milliseconds for a program compiled with
+`candela build` and run on candela-vm, where its functions run as machine code,
+against Python 3 and LuaJIT with its JIT on, on an Intel Core i9-12900K. Lower
+is faster.
 
-| Program | candela | Python 3 | LuaJIT (-joff) |
+| Program | candela | Python 3 | LuaJIT |
 | --- | --- | --- | --- |
-| Recursive fib | 94.2 | 273 | 132 |
-| Iterative fib | 30.3 | 532 | 29.4 |
-| Binary trees | 299 | 759 | 740 |
-| Sqrt loop | 104 | 582 | 68.0 |
-| FizzBuzz | 16.2 | 97.6 | 50.4 |
+| Recursive fib | 14.8 | 273 | 20.4 |
+| Iterative fib | 3.2 | 532 | 3.6 |
+| N-body | 44.4 | 2151 | 47.1 |
+| Binary trees | 215 | 759 | 604 |
+| Sqrt loop | 13.1 | 582 | 37.5 |
+| FizzBuzz | 15.6 | 97.6 | 37.9 |
 
-A `.cdlb` built with `candela build` runs faster again where its functions
-become machine code. [BENCHMARKS.md](BENCHMARKS.md) has the full set, with
-artifacts and LuaJIT's JIT, the programs, and how to run them yourself.
+`candela file.cdl` runs the same programs on the interpreter.
+[BENCHMARKS.md](BENCHMARKS.md) has the full set, with source runs and LuaJIT
+with its JIT off, the programs, and how to run them yourself.
 
 ## Limitations
 
