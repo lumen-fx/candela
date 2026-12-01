@@ -446,7 +446,8 @@ impl<'a> Analysis<'a> {
         }
         let entry_in = index
             .get(&unit.entry)
-            .map_or_default(|&k| live_in[k].clone());
+            .map(|&k| live_in[k].clone())
+            .unwrap_or_default();
         let out_map = unit
             .body
             .iter()

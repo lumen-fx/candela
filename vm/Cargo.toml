@@ -2,6 +2,7 @@
 name = "candela-vm"
 version = "0.3.0"
 edition = "2024"
+rust-version = "1.97"
 authors = [
     "Horace Hoff <horace.hoff@gmail.com>",
     "FizzWizzleDazzle <arturmisiurev@gmail.com>",

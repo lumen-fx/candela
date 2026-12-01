@@ -8544,7 +8544,8 @@ fn parse_toplevel(
                     .children
                     .iter()
                     .find(|(child, _)| *child == host_namespace)
-                    .map_or_default(|(_, ns)| ns.structs().map(|(n, _)| n.clone()).collect());
+                    .map(|(_, ns)| ns.structs().map(|(n, _)| n.clone()).collect())
+                    .unwrap_or_default();
                 let fn_signatures = if local.is_empty() {
                     fn_signatures
                 } else {
