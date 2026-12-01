@@ -596,7 +596,8 @@ impl Program {
             filename: self
                 .sources
                 .first()
-                .map_or_default(|source| source.filename.to_string()),
+                .map(|source| source.filename.to_string())
+                .unwrap_or_default(),
             span: 0..0,
             message: format!("argument {} of '{fn_name}' {why}", index + 1),
             code: String::from("argument_type_mismatch"),
