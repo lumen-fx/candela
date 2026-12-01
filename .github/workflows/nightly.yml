@@ -108,3 +108,16 @@ jobs:
           fi
 
           gh release upload nightly artifacts/* --clobber
+
+          # --clobber replaces the assets tonight's build made and leaves every
+          # other one in place, so an asset the build stopped producing would
+          # stay on the prerelease forever, looking current. The standalone
+          # package archives did exactly that once their modules moved into
+          # std. Anything the build did not make tonight goes, after the
+          # upload, so a name the build still makes is never missing.
+          gh release view nightly --json assets --jq '.assets[].name' |
+            while read -r name; do
+              if [ ! -e "artifacts/${name}" ]; then
+                gh release delete-asset nightly "$name" --yes
+              fi
+            done
