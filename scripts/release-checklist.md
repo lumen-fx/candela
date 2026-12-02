@@ -35,7 +35,10 @@ goes out; fix what failed and re-run the workflow.
 
 Each toolchain archive and the installer carry the whole standard library:
 the modules, their browser halves, and the native libraries built for that
-target, which `scripts/stage-std.sh` lays out under `libs/`.
+target, which `scripts/stage-std.sh` lays out under `libs/`. The same native
+libraries also go out on their own as `candela-std-natives-<os>-<arch>.tar.gz`,
+packed by `scripts/package-std-natives.sh` from what was staged, for embedders
+that ship std's native libraries without the toolchain.
 
 It then calls `publish.yml` and `publish-extensions.yml`, and commits
 `chore: set the version to X.Y.Z+1` straight to `main`, with the release's

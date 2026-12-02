@@ -730,7 +730,12 @@ let engine = candela::Engine::new()
 reads `libs/std/json.cdl`. It is what an application that ships the standard
 library inside its own installation uses instead of setting
 `CANDELA_LIB_PATH`. Without it, the default applies: `CANDELA_LIB_PATH` when
-set, and `libs/` beside the running executable otherwise. The
+set, and `libs/` beside the running executable otherwise. An application
+that ships the native libraries some std modules bind, without the rest of the
+toolchain, takes them from the release's
+`candela-std-natives-<os>-<arch>.tar.gz`, which holds them under
+`libs/std_src/`; see
+[how std ships](../standard-library/overview.md#how-std-ships). The
 [prelude](../standard-library/overview.md#the-prelude) needs neither: the
 compiler carries it, so a script has `Option`, `Result` and the methods of the
 built-in types with no library directory at all.
