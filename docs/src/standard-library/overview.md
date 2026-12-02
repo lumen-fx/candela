@@ -21,6 +21,11 @@ toolchain installs a `libs` directory beside the `candela` executable:
   [toml](toml.md). `candela build --stage` copies only the ones a program
   binds; see [the CLI](../reference/cli.md).
 
+Each release also publishes these native libraries without the toolchain, as
+`candela-std-natives-<os>-<arch>.tar.gz` (a `.tar.gz` on Windows too). It holds
+the libraries at the same `libs/std_src/<name>/` paths, for an application
+that embeds candela and ships the standard library's native libraries itself.
+
 Set `CANDELA_LIB_PATH` to point at a different `libs` directory. The variable
 names the directory that contains `std/` and `std_src/`, and it overrides the
 default location for library imports and for the native libraries a `.cdlb`
