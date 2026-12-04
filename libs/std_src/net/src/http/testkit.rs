@@ -39,7 +39,11 @@ impl TestServer {
     /// the closed connection delimits), `/drip` (the same body in pieces, with
     /// pauses), `/stall` (the first piece of the body, then [`STALL`] of
     /// silence), `/mismatch` (a different body), `/twice` (a body with the
-    /// header `X-Twice` sent twice), and `/missing` (404).
+    /// header `X-Twice` sent twice), `/ranged` (the body, or the part a
+    /// `Range: bytes=<n>-` header asks for as a 206, or a 416 past its end),
+    /// `/flaky` (as `/ranged`, except that a request without a `Range` gets
+    /// a declared length and only the first half of the body before the
+    /// connection closes), and `/missing` (404).
     /// Anything else is a 404 too.
     #[must_use]
     pub fn start() -> Self {
@@ -133,7 +137,41 @@ fn serve(mut stream: TcpStream) {
         let _ = stream.flush();
         return;
     }
+    let from: Option<usize> = header("range")
+        .strip_prefix("bytes=")
+        .and_then(|r| r.strip_suffix('-'))
+        .and_then(|n| n.parse().ok());
     let _ = match path.as_str() {
+        "/flaky" if from.is_none() => {
+            let _ = stream.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", BODY.len()).as_bytes(),
+            );
+            stream.write_all(&BODY[..BODY.len() / 2])
+        }
+        "/ranged" | "/flaky" => match from {
+            Some(start) if start >= BODY.len() => stream.write_all(
+                format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\n\
+                     Content-Length: 0\r\n\r\n",
+                    BODY.len()
+                )
+                .as_bytes(),
+            ),
+            Some(start) => {
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{}\r\n\
+                         Content-Length: {}\r\n\r\n",
+                        BODY.len() - 1,
+                        BODY.len(),
+                        BODY.len() - start
+                    )
+                    .as_bytes(),
+                );
+                stream.write_all(&BODY[start..])
+            }
+            None => sized(&mut stream, BODY),
+        },
         "/fixed" => sized(&mut stream, BODY),
         "/mismatch" => sized(&mut stream, OTHER_BODY),
         "/twice" => stream.write_all(

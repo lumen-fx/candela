@@ -5,8 +5,10 @@
 //!
 //! - **The destination never holds a half file.** Bytes land in a sibling temp
 //!   file and are renamed into place only once the body has finished and the
-//!   checksum has verified. Any failure removes the temp and leaves whatever
-//!   was at the destination untouched.
+//!   checksum has verified. A failure leaves whatever was at the destination
+//!   untouched and removes the temp, unless the transfer resumes: then the
+//!   temp is the partial file the next attempt continues from, and only a
+//!   checksum mismatch removes it.
 //! - **One pass.** The hash is computed while the bytes are written, so
 //!   verifying a checksum costs no second read of the file.
 //! - **A status is an outcome.** A reply that is not 2xx fails the transfer.
@@ -284,14 +286,22 @@ pub fn hex(bytes: &[u8]) -> String {
 /// declared, as often as bytes arrive; throttling it is the caller's business.
 /// The destination is replaced only by a complete, verified file.
 ///
+/// With `resume`, the bytes land in [`partial_path`] and stay there when the
+/// transfer fails or is cancelled. The next resuming transfer to the same
+/// destination asks the server for the rest with a `Range` request; a server
+/// that answers with the whole body instead starts the file over. A finished
+/// file that fails its checksum removes the partial, so the next attempt
+/// starts from nothing.
+///
 /// A cancel through `control` stops the transfer within one poll of the
-/// connection, removes the temp file, and fails with [`CANCELLED`]; a
-/// destination is never replaced once the transfer has been cancelled.
+/// connection and fails with [`CANCELLED`]; a destination is never replaced
+/// once the transfer has been cancelled.
 pub fn to_file(
     url: &str,
     dest: &Path,
     checksum: &Checksum,
     limits: &Limits,
+    resume: bool,
     control: &Control,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Transferred, Failure> {
@@ -300,14 +310,21 @@ pub fn to_file(
         _ => PathBuf::from("."),
     };
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let temp = temp_path(dest, &dir)?;
+    let temp = if resume {
+        partial_path(dest)?
+    } else {
+        temp_path(dest, &dir)?
+    };
 
-    let outcome = stream(url, &temp, checksum, limits, control, progress);
+    let outcome = stream(url, &temp, checksum, limits, resume, control, progress);
     // Settled before the rename, so a cancel either lands first and the file
     // never appears, or loses and the finished file is reported.
     let outcome = match outcome {
-        Ok(_) if !control.finish() => Err(CANCELLED.to_string()),
-        Err(_) if control.is_cancelled() => Err(CANCELLED.to_string()),
+        Ok(_) if !control.finish() => Err(Stop::Keep(CANCELLED.to_string())),
+        Err(Stop::Keep(_)) if control.is_cancelled() => Err(Stop::Keep(CANCELLED.to_string())),
+        Err(Stop::Discard(_)) if control.is_cancelled() => {
+            Err(Stop::Discard(CANCELLED.to_string()))
+        }
         other => other,
     };
     match outcome {
@@ -318,14 +335,38 @@ pub fn to_file(
                 total,
             }),
             Err(e) => {
-                let _ = fs::remove_file(&temp);
+                if !resume {
+                    let _ = fs::remove_file(&temp);
+                }
                 Err(format!("{}: {e}", dest.display()))
             }
         },
-        Err(failure) => {
+        Err(Stop::Keep(failure)) => {
+            if !resume {
+                let _ = fs::remove_file(&temp);
+            }
+            Err(failure)
+        }
+        Err(Stop::Discard(failure)) => {
             let _ = fs::remove_file(&temp);
             Err(failure)
         }
+    }
+}
+
+/// How a transfer stopped short: whether the bytes it wrote are worth
+/// resuming from.
+enum Stop {
+    /// The bytes so far are good; a resuming transfer keeps them.
+    Keep(Failure),
+    /// The bytes are wrong, a body that failed its checksum; nothing keeps
+    /// them.
+    Discard(Failure),
+}
+
+impl From<Failure> for Stop {
+    fn from(failure: Failure) -> Self {
+        Stop::Keep(failure)
     }
 }
 
@@ -344,16 +385,85 @@ fn temp_path(dest: &Path, dir: &Path) -> Result<PathBuf, Failure> {
     )))
 }
 
+/// Where a resuming transfer keeps the bytes it has so far: `.<name>.part`
+/// beside the destination, the same name every attempt, so the next one finds
+/// it.
+///
+/// # Errors
+///
+/// A path that names no file has no partial.
+pub fn partial_path(dest: &Path) -> Result<PathBuf, Failure> {
+    let name = dest
+        .file_name()
+        .ok_or_else(|| format!("{}: the path names no file", dest.display()))?;
+    Ok(dest.with_file_name(format!(".{}.part", name.to_string_lossy())))
+}
+
+/// Where a `206 Partial Content` reply starts and how long the whole file is,
+/// from its `Content-Range: bytes <start>-<end>/<total>` header. The total is
+/// `None` when the server wrote `*`.
+fn content_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let range = value.trim().strip_prefix("bytes")?.trim_start();
+    let (span, total) = range.split_once('/')?;
+    let (start, _) = span.split_once('-')?;
+    Some((start.trim().parse().ok()?, total.trim().parse().ok()))
+}
+
 /// Everything between opening the connection and a finished, verified temp
 /// file. The caller owns the temp file's fate either way.
+///
+/// With `resume`, a temp that already holds bytes is continued: the request
+/// asks for the rest, a `206` reply is appended after what is there, and
+/// anything else (a server that ignores ranges, a partial that no longer fits
+/// the file) starts it over. The body is asked for without compression,
+/// because a range counts the bytes as they are sent.
 fn stream(
     url: &str,
     temp: &Path,
     checksum: &Checksum,
     limits: &Limits,
+    resume: bool,
     control: &Control,
     progress: &mut dyn FnMut(u64, Option<u64>),
-) -> Result<(u64, Option<u64>), Failure> {
+) -> Result<(u64, Option<u64>), Stop> {
+    let have = if resume {
+        fs::metadata(temp).map_or(0, |m| m.len())
+    } else {
+        0
+    };
+    let agent = agent(limits, control);
+    let get = |from: u64| {
+        let mut request = agent.get(url);
+        if resume {
+            request = request.header("Accept-Encoding", "identity");
+        }
+        if from > 0 {
+            request = request.header("Range", format!("bytes={from}-"));
+        }
+        request.call().map_err(|e| format!("{url}: {e}"))
+    };
+    let mut reply = get(have)?;
+    let mut offset = 0;
+    let mut whole = None;
+    if have > 0 {
+        let range = reply
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(content_range);
+        match (reply.status().as_u16(), range) {
+            (206, Some((start, total))) if start == have => {
+                offset = have;
+                whole = total;
+            }
+            // A range that is not the one asked for, or a partial as long as
+            // the file or longer (416): what is kept no longer lines up with
+            // what the server has, so the file starts over.
+            (206 | 416, _) => reply = get(0)?,
+            // A 200 is the whole body: the server ignores ranges.
+            _ => {}
+        }
+    }
     // No deadline covers the whole transfer: one would kill exactly the large
     // downloads std/http exists for. Resolution and the connection are
     // bounded by ureq; every wait for the server after that is capped by
@@ -361,34 +471,53 @@ fn stream(
     // and one that stops for longer than the timeout fails. The same
     // transport is how a cancel reaches a quiet connection. Redirects (ten
     // deep) and TLS (rustls over the web-PKI roots) are ureq's defaults.
-    let mut reply = agent(limits, control)
-        .get(url)
-        .call()
-        .map_err(|e| format!("{url}: {e}"))?;
     let status = reply.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(format!("{url}: the server answered HTTP {status}"));
+        return Err(format!("{url}: the server answered HTTP {status}").into());
     }
-    let total = reply.body().content_length();
+    let total = whole.or_else(|| reply.body().content_length().map(|n| n + offset));
     if let (Some(total), Some(max)) = (total, limits.max_bytes)
         && total > max
     {
         return Err(format!(
             "{url}: the server declared {total} bytes and the limit is {max}; raise `max_bytes` \
              in the options to accept it"
-        ));
+        )
+        .into());
     }
 
-    let file = File::create(temp).map_err(|e| format!("{}: {e}", temp.display()))?;
+    let mut hasher = checksum.hasher();
+    let file = if offset > 0 {
+        // The bytes already there count toward the checksum, so the finished
+        // file is verified whole.
+        if let Some(hasher) = hasher.as_mut() {
+            let mut kept = File::open(temp).map_err(|e| format!("{}: {e}", temp.display()))?;
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                let n = kept
+                    .read(&mut buf)
+                    .map_err(|e| format!("{}: {e}", temp.display()))?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+        }
+        fs::OpenOptions::new().append(true).open(temp)
+    } else {
+        File::create(temp)
+    }
+    .map_err(|e| format!("{}: {e}", temp.display()))?;
     let mut writer = BufWriter::new(file);
     let mut reader = reply.body_mut().as_reader();
-    let mut hasher = checksum.hasher();
     let mut buf = vec![0u8; CHUNK];
-    let mut received: u64 = 0;
+    let mut received: u64 = offset;
 
     loop {
+        // A return from here drops the writer, which flushes what arrived,
+        // so a resuming transfer continues after it.
         if control.is_cancelled() {
-            return Err(CANCELLED.to_string());
+            return Err(CANCELLED.to_string().into());
         }
         let n = reader
             .read(&mut buf)
@@ -403,7 +532,8 @@ fn stream(
             return Err(format!(
                 "{url}: the body passed the {max} byte limit; raise `max_bytes` in the options \
                  to accept it"
-            ));
+            )
+            .into());
         }
         if let Some(hasher) = hasher.as_mut() {
             hasher.update(&buf[..n]);
@@ -418,7 +548,9 @@ fn stream(
     // something else is going to be thrown away, and there is no reason to pay
     // for its durability first.
     if let Some(hasher) = hasher {
-        checksum.verify(hasher).map_err(|e| format!("{url}: {e}"))?;
+        checksum
+            .verify(hasher)
+            .map_err(|e| Stop::Discard(format!("{url}: {e}")))?;
     }
 
     // On disk before the rename, so a machine that loses power mid-transfer
