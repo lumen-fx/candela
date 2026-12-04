@@ -101,8 +101,9 @@ const MAGIC: [u8; 4] = *b"CDLB";
 /// and the nested type codes that check what a list or a map holds. Version 16
 /// added the event entry ([`ProgramImage::event_entry`]) and the instructions
 /// `std/event` and the new `std/fs` functions compile to. Version 17 added the
-/// attribute table ([`ProgramImage::attributes`]).
-const FORMAT_VERSION: u8 = 19;
+/// attribute table ([`ProgramImage::attributes`]). Version 20 added the
+/// instruction `fs::set_mode` compiles to.
+const FORMAT_VERSION: u8 = 20;
 
 /// Serializable mirror of a compiled program's runtime state.
 ///

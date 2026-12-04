@@ -196,6 +196,7 @@ been raised for:
   attributes on enums
 - attributes on methods, parameters, constants, fields, variants and `impl`
   blocks
+- the instruction `fs::set_mode` compiles to
 
 There is no forward or backward compatibility across a change, and there is no
 conversion tool.

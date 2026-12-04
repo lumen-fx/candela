@@ -1,6 +1,7 @@
 import "std/assert";
 import "std/fs";
 import "std/hash";
+import "std/os";
 
 // Runs in a scratch directory the caller names as the first argument.
 fn main() {
@@ -45,6 +46,29 @@ fn main() {
     assert::eq(fs::read(dir + "/moved.txt")?, "hello");
     assert::is_true(fs::absolute("x")?.ends_with("x"));
     assert::is_true(fs::absolute(root)?.len() >= root.len());
+    fs::write(root + "/secret.txt", "token")?;
+    fs::set_mode(root + "/secret.txt", "600")?;
+    let private = fs::mode(root + "/secret.txt")?;
+    fs::set_mode(root + "/secret.txt", "755")?;
+    let runnable = fs::mode(root + "/secret.txt")?;
+    fs::set_mode(root + "/secret.txt", "444")?;
+    assert::eq(fs::mode(root + "/secret.txt")?, "444");
+    if os::platform() == "windows" {
+        assert::eq(private, "666");
+        assert::eq(runnable, "666");
+    } else {
+        assert::eq(private, "600");
+        assert::eq(runnable, "755");
+    }
+    fs::set_mode(root + "/secret.txt", "0644")?;
+    assert::eq(fs::read(root + "/secret.txt")?, "token");
+    assert::eq(fs::set_mode(root + "/secret.txt", "9"), Err("fs_bad_mode"));
+    assert::eq(fs::set_mode(root + "/secret.txt", "rwx"), Err("fs_bad_mode"));
+    assert::eq(fs::set_mode(root + "/secret.txt", ""), Err("fs_bad_mode"));
+    assert::eq(fs::set_mode(root + "/secret.txt", "17777"), Err("fs_bad_mode"));
+    assert::eq(fs::mode(root + "/missing"), Err("fs_not_found"));
+    assert::eq(fs::set_mode(root + "/missing", "600"), Err("fs_not_found"));
+
     fs::delete_all(root + "/a")?;
     assert::is_false(fs::exists(root + "/a"));
     assert::eq(fs::delete_all(root + "/a"), Err("fs_not_found"));

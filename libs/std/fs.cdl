@@ -179,3 +179,47 @@ fn absolute(path: string) -> string!string {
         return Err(e);
     }
 }
+
+/// The permission bits of the file at `path`, as the octal digits `chmod`
+/// takes: `644`, `755`, or four digits when a setuid, setgid or sticky bit is
+/// set. Windows keeps only a read-only flag, read as `444` when it is set and
+/// `666` when it is not.
+fn mode(path: string) -> string!string {
+    let bits = 0;
+    try {
+        bits = fs_stat(path, 2);
+    } catch e {
+        return Err(e);
+    }
+    let digits = "";
+    while bits > 0 || digits.len() < 3 {
+        digits = string(bits & 7) + digits;
+        bits = bits >> 3;
+    }
+    return Ok(digits);
+}
+
+/// Gives the file at `path` the permission bits `mode` spells in octal, as
+/// `chmod` takes them: `600` keeps a file to its owner, `755` makes a program
+/// runnable. One to four digits from 0 to 7; anything else answers
+/// `fs_bad_mode` and changes nothing. Windows keeps only a read-only flag: a
+/// mode that lets no one write sets it, any other clears it.
+fn set_mode(path: string, mode: string) -> ()!string {
+    if mode.len() == 0 || mode.len() > 4 {
+        return Err("fs_bad_mode");
+    }
+    let bits = 0;
+    for c in mode.chars() {
+        let digit = "01234567".index_of(c) else -1;
+        if digit < 0 {
+            return Err("fs_bad_mode");
+        }
+        bits = (bits << 3) | digit;
+    }
+    try {
+        fs_set_mode(path, bits);
+    } catch e {
+        return Err(e);
+    }
+    return Ok(());
+}

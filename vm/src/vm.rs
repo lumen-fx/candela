@@ -3643,13 +3643,14 @@ fn run_cold(m: &mut Machine<'_>, instructions: &[Instr], mut i: usize, mut regs:
                         error_with_catch!(ErrType::from(e.kind()));
                     }
                 };
-                regs[dest] = Data::int(if kind == 0 {
-                    meta.len() as i64
-                } else {
-                    meta.modified()
+                regs[dest] = Data::int(match kind {
+                    0 => meta.len() as i64,
+                    1 => meta
+                        .modified()
                         .ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_secs() as i64)
+                        .map_or(0, |d| d.as_secs() as i64),
+                    _ => crate::sys::mode(&meta.permissions()),
                 });
             }
             Instr::CallLibFunc(LibFunc::FsAbsolute, path, dest) => {
@@ -3664,6 +3665,14 @@ fn run_cold(m: &mut Machine<'_>, instructions: &[Instr], mut i: usize, mut regs:
                 if let Err(e) = fs::rename(
                     resolve_path(regs[from].as_str(str_pool)),
                     resolve_path(regs[to].as_str(str_pool)),
+                ) {
+                    error_with_catch!(ErrType::from(e.kind()));
+                }
+            }
+            Instr::CallLibFuncVoid(LibFuncVoid::FsSetMode, path, mode) => {
+                if let Err(e) = crate::sys::set_mode(
+                    &resolve_path(regs[path].as_str(str_pool)),
+                    regs[mode].as_int(),
                 ) {
                     error_with_catch!(ErrType::from(e.kind()));
                 }

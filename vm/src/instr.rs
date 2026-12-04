@@ -400,8 +400,9 @@ pub enum LibFunc {
     OsEnv = 64,
     /// os::env_vars. Every variable, as a flat list of names and values.
     OsEnvVars = 65,
-    /// fs::size and fs::modified: the file's size in bytes, or its last
-    /// change in unix seconds, as the stored int (0 or 1) asks.
+    /// fs::size, fs::modified and fs::mode: the file's size in bytes, its
+    /// last change in unix seconds, or its permission bits, as the stored int
+    /// (0, 1 or 2) asks.
     FsStat = 66,
     /// fs::absolute. The source path made absolute, without touching links.
     FsAbsolute = 67,
@@ -467,6 +468,9 @@ pub enum LibFuncVoid {
     FsRename = 13,
     /// fs::delete_all(path): a file, or a directory and all it holds.
     FsDeleteAll = 14,
+    /// fs::set_mode(path, mode): the permission bits the int in the second
+    /// register holds; on Windows only the read-only flag.
+    FsSetMode = 15,
 }
 
 impl Instr {

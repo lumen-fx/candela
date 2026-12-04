@@ -135,7 +135,7 @@ Everything else is imported: `archive`, `assert`, `browser`, `cli`, `csv`,
 | [csv](csv.md) | Parse and write comma-separated rows |
 | [encoding](encoding.md) | UTF-8, hex, base64 and URL percent encoding |
 | [event](event.md) | Results from work running elsewhere, delivered to a function, and waiting for them |
-| [fs](fs.md) | Read, write, copy, move and delete files, and list and make directories |
+| [fs](fs.md) | Read, write, copy, move and delete files, set their permissions, and list and make directories |
 | [hash](hash.md) | md5, sha1 and sha256 digests of a string or a file, as hex |
 | [http](http.md) | HTTP requests, and downloads to a file with progress and checksum verification |
 | [js](js.md) | The page's own JavaScript: global functions, modules, DOM events |
