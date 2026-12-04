@@ -1,5 +1,6 @@
-//! What `std/os` and `std/time` ask of the process: the environment, the
-//! working directory, platform facts and clocks.
+//! What `std/os`, `std/time` and the permission half of `std/fs` ask of the
+//! process: the environment, the working directory, platform facts, clocks and
+//! file modes.
 //!
 //! The VM's instructions call these; each answers plain Rust values and the
 //! instruction turns them into candela ones.
@@ -49,6 +50,41 @@ pub fn set_env(name: &str, value: &str) {
     // changing it: a child takes its environment when it starts, on the
     // program's thread.
     unsafe { std::env::set_var(name, value) };
+}
+
+/// The permission bits `fs::mode` answers. Unix reports the file's own
+/// (`0o7777` at most). Elsewhere a file has only a read-only flag, read as
+/// `0o444` when set and `0o666` when not.
+#[must_use]
+pub fn mode(perms: &std::fs::Permissions) -> i64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        i64::from(perms.mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        if perms.readonly() { 0o444 } else { 0o666 }
+    }
+}
+
+/// Gives the file at `path` the permission bits in `mode`. Unix takes them as
+/// they are, `0o7777` at most. Elsewhere only the read-only flag exists: it is
+/// set when `mode` grants no one write access, and cleared when it does.
+///
+/// # Errors
+///
+/// The file can be missing or not the caller's to change.
+pub fn set_mode(path: &std::path::Path, mode: i64) -> std::io::Result<()> {
+    let mut perms = std::fs::metadata(path)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode((mode & 0o7777) as u32);
+    }
+    #[cfg(not(unix))]
+    perms.set_readonly(mode & 0o222 == 0);
+    std::fs::set_permissions(path, perms)
 }
 
 /// Milliseconds since the epoch (`kind` 0), or nanoseconds on a clock that

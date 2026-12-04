@@ -2576,7 +2576,7 @@ pub fn std_primitive_return_type(name: &str) -> Option<DataType> {
         "fs_read_bytes" | "utf8_bytes" => DataType::Array(Some(Box::new(DataType::Int))),
         "fs_write" | "fs_append" | "fs_delete" | "fs_delete_dir" | "fs_mkdir" | "fs_copy"
         | "fs_write_bytes" | "event_on" | "os_set_env" | "os_set_cwd" | "fs_rename"
-        | "fs_delete_all" => DataType::Null,
+        | "fs_delete_all" | "fs_set_mode" => DataType::Null,
         "event_source" | "fs_stat" | "time_query" => DataType::Int,
         // `[source, handler, payload]`, or empty when nothing is queued.
         "event_next" | "event_wait" => DataType::Array(Some(Box::new(DataType::Unknown))),

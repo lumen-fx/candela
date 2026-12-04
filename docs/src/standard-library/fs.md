@@ -1,7 +1,7 @@
 # fs
 
-Read, write, copy and delete files, digest them, and list and make
-directories.
+Read, write, copy and delete files, set who may read or run them, and list
+and make directories.
 
 ```rust
 import "std/fs";
@@ -172,6 +172,38 @@ fs::modified(path)
 
 - Returns: when the file at `path` last changed, in seconds since the unix
   epoch, as an `int!string`. Compare it with [`time::now`](time.md).
+
+## mode
+
+```rust
+fs::mode(path)
+```
+
+- Returns: the permission bits of the file at `path` as the octal digits
+  `chmod` takes, in a `string!string`: `644`, `755`, or four digits when a
+  setuid, setgid or sticky bit is set. Windows keeps only a read-only flag,
+  read as `444` when it is set and `666` when it is not.
+
+## set_mode
+
+```rust
+fs::set_mode(path, mode)
+```
+
+Gives the file at `path` the permission bits `mode` spells in octal, the way
+`chmod` takes them. Returns `Ok(())`.
+
+```rust
+fs::write("token.txt", secret)?;
+fs::set_mode("token.txt", "600")?;     // only the owner reads and writes it
+fs::set_mode("bin/server", "755")?;    // anyone runs it, the owner changes it
+```
+
+`mode` is one to four digits from 0 to 7; anything else gives
+`Err("fs_bad_mode")` and changes nothing. Windows has no permission bits, only
+a read-only flag: a mode that lets no one write sets it, and any other clears
+it. A Windows program is runnable by its extension, so `755` and `644` do the
+same there.
 
 ## delete_all
 

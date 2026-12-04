@@ -58,6 +58,7 @@ fn primitive(name: &str) -> Option<(Lowering, &'static [DataType])> {
         "fs_absolute" => (Value(LibFunc::FsAbsolute), PATH),
         "fs_rename" => (Void(LibFuncVoid::FsRename), TWO_PATHS),
         "fs_delete_all" => (Void(LibFuncVoid::FsDeleteAll), PATH),
+        "fs_set_mode" => (Void(LibFuncVoid::FsSetMode), &[Str, Int]),
         "utf8_bytes" => (Value(LibFunc::Utf8Bytes), PATH),
         "utf8_text" => (Value(LibFunc::FromUtf8), &[Unknown]),
         "time_query" => (Value(LibFunc::TimeQuery), &[Int]),
