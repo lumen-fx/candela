@@ -3,8 +3,8 @@
 //! The module's candela code calls four exports through its `dylib` block:
 //!
 //! - `candela_http_download(source, url, path, checksum, timeout_ms,
-//!   max_bytes)` streams `url` to `path` on a thread of its own and reports
-//!   under `source`;
+//!   max_bytes, resume)` streams `url` to `path` on a thread of its own and
+//!   reports under `source`, continuing a partial file when `resume` is 1;
 //! - `candela_http_cancel(source)` stops the transfer running under
 //!   `source`, answering 1 when there was one and 0 when it had already ended;
 //! - `candela_http_request(source, url, method, headers, body, timeout_ms,
@@ -78,7 +78,8 @@ fn failed(source: i64, message: &str) {
 }
 
 /// Starts a transfer of `url` to `path` reporting under `source`. A timeout or
-/// a size of 0 or less means none.
+/// a size of 0 or less means none. A `resume` of 1 keeps a partial file across
+/// failures and continues it; see [`transfer::to_file`].
 ///
 /// # Safety
 ///
@@ -91,8 +92,10 @@ pub unsafe extern "C" fn candela_http_download(
     checksum: *const c_char,
     timeout_ms: i64,
     max_bytes: i64,
+    resume: i64,
 ) {
     candela_std_sys::hold(source);
+    let resume = resume == 1;
     let url = unsafe { candela_std_sys::arg(url) };
     let path = unsafe { candela_std_sys::arg(path) };
     let checksum = unsafe { candela_std_sys::arg(checksum) };
@@ -141,7 +144,15 @@ pub unsafe extern "C" fn candela_http_download(
                     progress(source, received, total);
                 }
             };
-            let outcome = transfer::to_file(&url, &dest, &checksum, &limits, &control, &mut report);
+            let outcome = transfer::to_file(
+                &url,
+                &dest,
+                &checksum,
+                &limits,
+                resume,
+                &control,
+                &mut report,
+            );
             // A cancel that got in first has reported already; this transfer
             // says nothing more. Otherwise its slot is freed before the outcome
             // goes out, so a handler can start the next transfer.

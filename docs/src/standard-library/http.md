@@ -26,8 +26,8 @@ fn main() {
 
 The bytes land in a temporary file beside the destination, and replace it
 only once the whole body has arrived and the checksum, when there is one,
-matched. Any failure removes the temporary file and leaves the destination as
-it was. A reply with a status outside 2xx fails the transfer. Redirects are
+matched. A failure leaves the destination as it was and removes the
+temporary file, unless the download resumes (see `resume` below). A reply with a status outside 2xx fails the transfer. Redirects are
 followed, and `https` is TLS with the Mozilla root set.
 
 The module binds the `net` native library, which ships in the toolchain's
@@ -75,7 +75,7 @@ fn main() {
 ## download
 
 ```rust
-http::download(url, path, checksum = "", timeout_ms = 0, max_bytes = 0, on_event)
+http::download(url, path, checksum = "", timeout_ms = 0, max_bytes = 0, resume = false, on_event)
 ```
 
 - `path`: where the file goes; missing directories on the way are created.
@@ -85,6 +85,8 @@ http::download(url, path, checksum = "", timeout_ms = 0, max_bytes = 0, on_event
   and then for each next piece of the body; 0 waits indefinitely. A body that
   keeps arriving is never cut off.
 - `max_bytes`: the largest body accepted; 0 accepts any size.
+- `resume`: keep what arrived when the transfer fails or is cancelled, and
+  continue from there next time; see below.
 - `on_event`: a `fn(http::Progress)`, called for each event. It is the last
   argument, so it can follow the call.
 - Returns: an `http::Transfer`.
@@ -96,6 +98,34 @@ http::download(url, path, checksum = "", timeout_ms = 0, max_bytes = 0, on_event
 | `Failed(message)` | The transfer did not happen; `cancelled` after a `cancel` |
 
 `Saved` or `Failed` is always the last event.
+
+### Resuming a download
+
+With `resume: true`, the bytes land in `.<name>.part` beside `path` and stay
+there when the transfer fails or is cancelled. The next download of the same
+`url` to the same `path` with `resume: true` sends a `Range` request for the
+rest and appends it, so a large file on a poor connection does not start over
+on every retry. A server that does not serve ranges answers with the whole
+file, and the partial file starts over. `Received` counts the kept bytes too.
+
+```rust
+fn fetch(url: string, sum: string, attempt: int) {
+    http::download(url, "runtime.tar.gz", checksum: sum, resume: true) fn(e) {
+        match e {
+            Failed(why) if attempt < 5 => fetch(url, sum, attempt + 1),
+            Failed(why) => eprint(why),
+            Saved(path) => print("saved " + path),
+            _ => {}
+        }
+    };
+}
+```
+
+The checksum covers the whole file, kept bytes included. A finished file that
+fails it removes the partial file, so the next attempt starts from nothing. Pass
+a checksum when you resume: it is what catches a file that changed on the
+server between attempts. Run one resuming download per destination at a time;
+two would share the partial file.
 
 ## Transfer
 

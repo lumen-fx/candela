@@ -32,7 +32,7 @@ import "std/json";
 @cfg(not(web))
 dylib "../std_src/net/net" {
     fn candela_http_request(id: int, url: string, method: string, headers_json: string, body: string, timeout_ms: int, max_bytes: int);
-    fn candela_http_download(id: int, url: string, path: string, checksum: string, timeout_ms: int, max_bytes: int);
+    fn candela_http_download(id: int, url: string, path: string, checksum: string, timeout_ms: int, max_bytes: int, resume: int);
     fn candela_http_cancel(handle: int) -> int;
     fn candela_http_set_max_concurrent(n: int);
 }
@@ -139,28 +139,34 @@ fn send(id: int, url: string, method: string, headers: string, body: string, tim
 ///   the reply to start, and then for each next piece of the body. 0 waits
 ///   indefinitely.
 /// - `max_bytes`: the largest body accepted, in bytes. 0 accepts any size.
+/// - `resume`: keep what arrived when the transfer fails or is cancelled, in
+///   `.<name>.part` beside `path`, and continue from there next time. A later
+///   download of the same `url` to the same `path` with `resume` asks the
+///   server for the rest only; a server that does not serve ranges sends the
+///   whole file again. A finished file that fails `checksum` is not kept.
 fn download(
     url: string,
     path: string,
     checksum: string = "",
     timeout_ms: int = 0,
     max_bytes: int = 0,
+    resume: bool = false,
     on_event: fn(Progress),
 ) -> Transfer {
     let id = event::source();
     event::on(id, fn(payload) {
         on_event(decode(payload));
     });
-    start_download(id, url, path, checksum, timeout_ms, max_bytes);
+    start_download(id, url, path, checksum, timeout_ms, max_bytes, resume);
     return Transfer { id };
 }
 
 @cfg(not(web))
-fn start_download(id: int, url: string, path: string, checksum: string, timeout_ms: int, max_bytes: int) {
-    net::candela_http_download(id, url, path, checksum, timeout_ms, max_bytes);
+fn start_download(id: int, url: string, path: string, checksum: string, timeout_ms: int, max_bytes: int, resume: bool) {
+    net::candela_http_download(id, url, path, checksum, timeout_ms, max_bytes, if resume { 1 } else { 0 });
 }
 @cfg(web)
-fn start_download(id: int, url: string, path: string, checksum: string, timeout_ms: int, max_bytes: int) {
+fn start_download(id: int, url: string, path: string, checksum: string, timeout_ms: int, max_bytes: int, resume: bool) {
     throw "http_desktop_only";
 }
 

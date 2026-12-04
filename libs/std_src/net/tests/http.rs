@@ -95,6 +95,34 @@ fn a_missing_file_and_a_mismatch_fail() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// `resume: true` reaches the library: `/flaky` cuts a plain request short,
+/// so the second download only finishes by asking for the rest.
+#[test]
+fn a_resumed_download_finishes_what_a_cut_one_started() {
+    let server = TestServer::start();
+    let dir = scratch("download-resume");
+    let libs = stage(&["net"], &dir);
+    let dest = dir.join("body.bin");
+    let call = format!(
+        r#"http::download("{}", "{}", checksum: "sha256:{}", resume: true) fn(e) {{ report(e); }};"#,
+        server.url("/flaky"),
+        dest.to_string_lossy().replace('\\', "/"),
+        sha256(BODY)
+    );
+    let seen = run(&libs, &dir, &program(&call), ended);
+    assert!(seen.last().unwrap().starts_with("failed "), "{seen:?}");
+    assert!(
+        dir.join(".body.bin.part").exists(),
+        "the partial file was not kept"
+    );
+
+    let seen = run(&libs, &dir, &program(&call), ended);
+    assert!(seen.last().unwrap().starts_with("done "), "{seen:?}");
+    assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+    assert!(!dir.join(".body.bin.part").exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn a_cancel_is_the_last_event() {
     let server = TestServer::start();

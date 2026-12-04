@@ -9,7 +9,11 @@
 //! - a body the server declared no size for reports no total;
 //! - `max_bytes` stops a body that is too large, before and during the read;
 //! - `timeout_ms` fails a body that goes quiet, and never one that keeps
-//!   arriving, however long it takes in all.
+//!   arriving, however long it takes in all;
+//! - a resuming transfer keeps its partial file through a failure or a
+//!   cancel, continues it with a `Range` request, starts over when the server
+//!   sends the whole body or refuses the range, and drops it when the
+//!   finished file fails its checksum.
 
 use std::path::{Path, PathBuf};
 
@@ -66,6 +70,7 @@ fn fetch(url: &str, dest: &Path, checksum: &Checksum, limits: &Limits) -> Downlo
         dest,
         checksum,
         limits,
+        false,
         &Control::default(),
         &mut |received, total| {
             seen.push((received, total));
@@ -452,6 +457,7 @@ fn a_cancel_ends_a_transfer_waiting_on_a_quiet_server() {
         &dest,
         &Checksum::None,
         &Limits::default(),
+        false,
         &control,
         &mut |_, _| {},
     );
@@ -502,4 +508,159 @@ fn a_request_joins_repeated_headers_and_refuses_what_it_cannot_send_or_hold() {
     let error = transfer::fetch(&fixed, "GET", &[], "", &small, &Control::default())
         .expect_err("a body past the cap is refused");
     assert!(error.contains(&fixed), "{error}");
+}
+
+/// Download one URL as a resuming transfer.
+fn fetch_resuming(url: &str, dest: &Path, checksum: &Checksum) -> Result<Transferred, String> {
+    transfer::to_file(
+        url,
+        dest,
+        checksum,
+        &Limits::default(),
+        true,
+        &Control::default(),
+        &mut |_, _| {},
+    )
+}
+
+/// A resuming transfer that is cut off keeps what arrived, and the next one
+/// asks for the rest: `/flaky` cuts every request that has no `Range`, so
+/// only a ranged second attempt can finish. The checksum covers the whole
+/// file, kept bytes included.
+#[test]
+fn a_cut_transfer_resumes_from_its_partial_file() {
+    let server = TestServer::start();
+    let dir = scratch("resume-cut");
+    let dest = dir.join("body.bin");
+    let partial = transfer::partial_path(&dest).expect("partial path");
+    let checksum = transfer::parse_checksum(&digest(BODY)).expect("parsed");
+
+    fetch_resuming(&server.url("/flaky"), &dest, &checksum).expect_err("the body is cut short");
+    assert!(!dest.exists(), "a cut transfer wrote the destination");
+    assert_eq!(
+        std::fs::read(&partial).expect("the partial file is kept"),
+        &BODY[..BODY.len() / 2]
+    );
+
+    let done = fetch_resuming(&server.url("/flaky"), &dest, &checksum).expect("the rest arrives");
+    assert_eq!(done.received, BODY.len() as u64);
+    assert_eq!(done.total, Some(BODY.len() as u64));
+    assert_eq!(std::fs::read(&dest).expect("the file"), BODY);
+    assert!(!partial.exists(), "the partial became the destination");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Without `resume` the same cut leaves nothing behind.
+#[test]
+fn a_cut_transfer_that_does_not_resume_keeps_nothing() {
+    let server = TestServer::start();
+    let dir = scratch("resume-off");
+    let dest = dir.join("body.bin");
+
+    let (outcome, _) = fetch(
+        &server.url("/flaky"),
+        &dest,
+        &Checksum::None,
+        &Limits::default(),
+    );
+    outcome.expect_err("the body is cut short");
+    assert!(temps(&dir).is_empty(), "the temp file was left behind");
+    assert!(!transfer::partial_path(&dest).unwrap().exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that ignores `Range` answers 200 with the whole body, and the
+/// partial is started over rather than appended to.
+#[test]
+fn a_server_without_ranges_sends_the_whole_file_again() {
+    let server = TestServer::start();
+    let dir = scratch("resume-norange");
+    let dest = dir.join("body.bin");
+    let partial = transfer::partial_path(&dest).unwrap();
+    std::fs::write(&partial, b"stale bytes").unwrap();
+
+    let done = fetch_resuming(&server.url("/fixed"), &dest, &Checksum::None).expect("downloads");
+    assert_eq!(done.received, BODY.len() as u64);
+    assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+    assert!(!partial.exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A partial as long as the file or longer gets a 416, and the transfer starts
+/// over with a plain request.
+#[test]
+fn a_partial_past_the_end_starts_over() {
+    let server = TestServer::start();
+    let dir = scratch("resume-416");
+    let dest = dir.join("body.bin");
+    let partial = transfer::partial_path(&dest).unwrap();
+    std::fs::write(&partial, vec![b'x'; BODY.len() + 10]).unwrap();
+
+    fetch_resuming(&server.url("/ranged"), &dest, &Checksum::None).expect("downloads");
+    assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Kept bytes that do not match the file fail the checksum once, and the
+/// partial goes with them, so the next attempt starts clean.
+#[test]
+fn a_resumed_file_that_fails_its_checksum_drops_the_partial() {
+    let server = TestServer::start();
+    let dir = scratch("resume-mismatch");
+    let dest = dir.join("body.bin");
+    let partial = transfer::partial_path(&dest).unwrap();
+    let checksum = transfer::parse_checksum(&digest(BODY)).expect("parsed");
+    std::fs::write(&partial, b"XXXX").unwrap();
+
+    let failure = fetch_resuming(&server.url("/ranged"), &dest, &checksum)
+        .expect_err("the kept bytes are wrong");
+    assert!(failure.contains("checksum mismatch"), "{failure}");
+    assert!(
+        !partial.exists(),
+        "a partial that failed its checksum was kept"
+    );
+    assert!(!dest.exists());
+
+    fetch_resuming(&server.url("/ranged"), &dest, &checksum).expect("a clean retry");
+    assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A cancelled resuming transfer keeps what arrived, so it can pick up later.
+#[test]
+fn a_cancelled_resuming_transfer_keeps_its_partial() {
+    let server = TestServer::start();
+    let dir = scratch("resume-cancel");
+    let dest = dir.join("stalled.bin");
+    let control = Control::default();
+    let canceller = {
+        let control = control.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            control.cancel()
+        })
+    };
+    let outcome = transfer::to_file(
+        &server.url("/stall"),
+        &dest,
+        &Checksum::None,
+        &Limits::default(),
+        true,
+        &control,
+        &mut |_, _| {},
+    );
+    assert!(canceller.join().unwrap(), "the transfer was still running");
+    assert_eq!(outcome.expect_err("a cancelled transfer fails"), CANCELLED);
+    assert!(!dest.exists());
+    assert_eq!(
+        std::fs::read(transfer::partial_path(&dest).unwrap()).expect("kept"),
+        &BODY[..4]
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
