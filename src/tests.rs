@@ -2671,6 +2671,40 @@ pub fn string_escape_quote() {
     );
 }
 
+/// A local used as the condition of an `if` that gives a value keeps its own
+/// value: the comparison that stored it is not folded into the branch (#277).
+#[test]
+pub fn an_if_value_on_a_local_condition_keeps_the_local() {
+    let src = "
+        fn b(x: float) -> bool {
+            let neg = x < 0.0;
+            let v = if neg { 1.0 } else { 2.0 };
+            return neg;
+        }
+        fn c(x: int) -> string {
+            let big = x > 10;
+            let label = if big { \"big\" } else { \"small\" };
+            if big { return label + \" yes\"; }
+            return label + \" no\";
+        }
+        fn d(a: int, b: int) -> bool {
+            let same = a == b;
+            let n = if same || a > b { 1 } else { 2 };
+            print(n);
+            return same;
+        }
+        fn main() {
+            print(b(2.6)); print(b(-2.6));
+            print(c(3)); print(c(30));
+            print(d(1, 1)); print(d(1, 2));
+        }
+    ";
+    assert_eq!(
+        run_output(src),
+        "false\ntrue\nsmall no\nbig yes\n1\ntrue\n2\nfalse\n"
+    );
+}
+
 #[test]
 pub fn empty_range_for_loop() {
     run_and_check_registers!(

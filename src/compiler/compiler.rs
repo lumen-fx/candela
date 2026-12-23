@@ -257,8 +257,18 @@ impl UnwrapId for Option<u16> {
 }
 
 /// Fuses the last comparison instruction into a jump instruction (jumps when condition is false)
-fn add_cmp_false(condition_id: u16, len: &mut u16, output: &mut Vec<Instr>, jmp_backwards: bool) {
-    if output.is_empty() {
+///
+/// Only an instruction the condition itself emitted, at `start` or after, is
+/// fused. A condition that is a variable emits nothing, and the comparison
+/// before it is the one that stored the variable, which has to stay.
+fn add_cmp_false(
+    condition_id: u16,
+    start: usize,
+    len: &mut u16,
+    output: &mut Vec<Instr>,
+    jmp_backwards: bool,
+) {
+    if output.len() <= start {
         return output.push(Instr::IsFalseJmp(condition_id, *len));
     }
     *output.last_mut().unwrap() = match *output.last().unwrap() {
@@ -288,8 +298,10 @@ fn add_cmp_false(condition_id: u16, len: &mut u16, output: &mut Vec<Instr>, jmp_
 
 /// Fuses the last comparison instruction into a jump instruction (jumps when condition is true)
 #[inline(always)]
-fn add_cmp_true(condition_id: u16, output: &mut Vec<Instr>) {
-    if output.is_empty() {
+///
+/// Fuses only an instruction the condition emitted, as [`add_cmp_false`] does.
+fn add_cmp_true(condition_id: u16, start: usize, output: &mut Vec<Instr>) {
+    if output.len() <= start {
         return output.push(Instr::IsTrueJmp(condition_id, 0));
     }
     let new_instr = match *output.last().unwrap() {
@@ -548,6 +560,7 @@ fn compile_short_circuit_condition(
                 facts.apply(v, state, output);
                 return (Vec::new(), fails);
             }
+            let start = output.len();
             let (cond_id, facts) = type_test::compile_is(
                 operand,
                 target,
@@ -560,20 +573,21 @@ fn compile_short_circuit_condition(
                 state,
                 output,
             );
-            add_cmp_false(cond_id, &mut 0, output, false);
+            add_cmp_false(cond_id, start, &mut 0, output, false);
             state.free_reg(cond_id, v);
             let false_jump = output.len() - 1;
             facts.apply(v, state, output);
             (Vec::new(), vec![false_jump])
         }
         expr => {
+            let start = output.len();
             let cond_id = compile_condition_operand(expr, condition_span, v, ctx, state, output);
             if bool_or_mode {
-                add_cmp_true(cond_id, output);
+                add_cmp_true(cond_id, start, output);
                 state.free_reg(cond_id, v);
                 (vec![output.len() - 1], Vec::new())
             } else {
-                add_cmp_false(cond_id, &mut 0, output, false);
+                add_cmp_false(cond_id, start, &mut 0, output, false);
                 state.free_reg(cond_id, v);
                 (Vec::new(), vec![output.len() - 1])
             }
