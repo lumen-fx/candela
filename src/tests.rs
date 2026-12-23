@@ -6646,6 +6646,33 @@ fn main() { let s = S { x: 1 }.m(5); print(s); }
 }
 
 #[test]
+pub fn the_arity_error_counts_parameters_with_defaults_as_optional() {
+    for (src, says) in [
+        (
+            "fn f(a: int, b: int = 2) -> int => a + b;\nfn main() { print(f()); }",
+            "Function f expects 1 to 2 arguments but 0 arguments were supplied",
+        ),
+        (
+            "fn f(a: int, b: int = 2) -> int => a + b;\nfn main() { print(f(1, 2, 3)); }",
+            "Function f expects 1 to 2 arguments but 3 arguments were supplied",
+        ),
+        (
+            "fn f(a: int = 1, b: int = 2) -> int => a + b;\nfn main() { print(f(1, 2, 3)); }",
+            "Function f expects 0 to 2 arguments but 3 arguments were supplied",
+        ),
+        (
+            "fn f(a: int, b: int) -> int => a + b;\nfn main() { print(f(1)); }",
+            "Function f expects 2 arguments but 1 arguments were supplied",
+        ),
+    ] {
+        let d = compile_diag(src, "arity.cdl").unwrap_err();
+        assert_wellformed(&d, src);
+        assert_eq!(d.code, "arity_mismatch", "{src}");
+        assert_eq!(d.message, says, "{src}");
+    }
+}
+
+#[test]
 pub fn method_error_duplicate() {
     let src = "
         struct P { x: int }

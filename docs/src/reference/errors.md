@@ -134,7 +134,9 @@ instead. See [control flow](../language/control-flow.md#patterns).
 **Arity and argument errors.** Calling a function with too few or too many
 arguments, or with an argument whose type the parameter does not accept, whether
 that type was declared with `name: type` or taken from another call. The report
-labels the declaration as well as the call. A function that declares `-> Type`
+labels the declaration as well as the call. A count error is `arity_mismatch`,
+and for a function whose last parameters declare defaults it names the range of
+counts a call may pass, as in "expects 1 to 2 arguments". A function that declares `-> Type`
 and returns something else is reported against the annotation. A call has the
 type its function declares, so an argument taken from a call is checked against
 the declared return type, not against what the body returns. A dot call that

@@ -251,8 +251,22 @@ pub fn handle_user_function(
             }
         }
     }
+    // A parameter with a default may be left off the end of a call, so the
+    // fewest arguments a call can pass runs up to the last parameter without
+    // one.
+    let min_args_len = match u16::try_from(fn_id)
+        .ok()
+        .and_then(|id| state.generics.fn_defaults(id))
+    {
+        Some(defaults) if defaults.len() == args_len => defaults
+            .iter()
+            .rposition(Option::is_none)
+            .map_or(0, |last| last + 1),
+        _ => args_len,
+    };
     check_args_user_fn(
         args,
+        min_args_len,
         args_len,
         fn_name,
         ctx.file_idx,
@@ -1194,6 +1208,7 @@ pub fn handle_indirect_call(
     for candidate in state.fn_value_candidates(fn_type) {
         check_args_user_fn(
             args,
+            state.fns[candidate as usize].args.len(),
             state.fns[candidate as usize].args.len(),
             &state.fns[candidate as usize].name.clone(),
             ctx.file_idx,
