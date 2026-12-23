@@ -21,6 +21,7 @@ use super::compiler_errors;
 use super::expr::Expr;
 use super::expr::IsTarget;
 use super::expr::Span;
+use super::functions::user_functions::is_any_parameter;
 use super::patterns;
 use super::patterns::Pattern;
 use super::patterns::Payload;
@@ -458,9 +459,18 @@ pub fn compile_cast(
     let have = operand.infer_type(v, ctx, state);
     let want = resolve_type(target, target_span, ctx, state);
     let span = operand_span.extend(target_span);
-    let settled = settle(&have, &want, state.generics);
+    let mut settled = settle(&have, &want, state.generics);
     if settled == Settled::Never {
-        error_impossible_cast(&have, &want, span, ctx, state);
+        // A parameter declared `any` takes the type each caller passes, and a
+        // cast on it may sit on a path that caller never takes: it is checked
+        // when it runs, like any other downcast.
+        let any_parameter = matches!(operand, Expr::Var(name, _)
+            if v.iter().rev().find(|var| var.name == *name)
+                .is_some_and(|var| is_any_parameter(var, state)));
+        if !any_parameter {
+            error_impossible_cast(&have, &want, span, ctx, state);
+        }
+        settled = Settled::AtRunTime;
     }
     // A function becomes a value only where it is built as one.
     if matches!(want, DataType::FnValue(_)) && settled == Settled::Always {

@@ -218,7 +218,8 @@ no guard has a pattern that always fits, such as a tuple of names. See
 
 **Type test and downcast errors.** A downcast the operand's static type rules
 out, such as `3 as string`, is `impossible_downcast`; the help names the
-conversion. A generic type named after `is` or `as` without its type arguments
+conversion. A downcast of a parameter declared `any` is checked when it runs
+instead, whatever the call passed. A generic type named after `is` or `as` without its type arguments
 is `type_test_needs_arguments`, a variant test on a value that is not an enum
 is `variant_test_not_enum`, and `s.parse<T>()` with a `T` other than `int`,
 `float` or `bool` is `parse_type`. A removed spelling is reported with the one

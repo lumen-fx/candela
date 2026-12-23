@@ -147,7 +147,20 @@ fn main() {
 
 Where the static type already is a `T`, `as` does nothing. Where it can never
 be one, such as `3 as string`, the downcast is a compile error: that is a
-conversion, `string(3)`.
+conversion, `string(3)`. A parameter declared `any` is the exception: it holds
+whatever each call passes, so a downcast of it is always checked when it runs,
+and a branch written for another type compiles even where a call never takes
+it.
+
+```rust
+fn show(tag: string, value: any) {
+    if tag == "name" {
+        print("name: " + (value as string));
+    } else {
+        print("count: " + string(value as int));
+    }
+}
+```
 
 ## Numbers convert between int and float
 

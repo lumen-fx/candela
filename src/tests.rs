@@ -8211,6 +8211,39 @@ pub fn any_is_int_false_on_string() {
     );
 }
 
+/// A parameter declared `any` takes the type each call passes, so a cast on it
+/// that one call rules out is checked where it runs instead of refused: the
+/// branch it sits on may be one that call never takes (#275).
+#[test]
+pub fn a_cast_on_an_any_parameter_is_checked_when_it_runs() {
+    let src = "
+        fn pick(tag: string, value: any) {
+            if tag == \"s\" { print(\"s: \" + (value as string)); } else { print(\"i: \" + string(value as int)); }
+        }
+        fn f(v: any) { let a = v as string; print(a); }
+        fn main() {
+            pick(\"s\", \"hello\");
+            pick(\"i\", 5);
+            try { pick(\"s\", 6); } catch e { print(e); }
+            try { f(5); } catch e { print(e); }
+        }
+    ";
+    assert_eq!(
+        run_output(src),
+        "s: hello\ni: 5\nbad_downcast\nbad_downcast\n"
+    );
+    // A parameter declared with a concrete type still rules the cast out, and
+    // so does a local that shadows an `any` parameter.
+    for src in [
+        "fn f(v: int) { let a = v as string; }\nfn main() { f(5); }",
+        "fn f(v: any) { let v = 5; let a = v as string; }\nfn main() { f(5); }",
+    ] {
+        let d = compile_diag(src, "cast.cdl").unwrap_err();
+        assert_wellformed(&d, src);
+        assert_eq!(d.code, "impossible_downcast", "{src}");
+    }
+}
+
 #[test]
 pub fn any_bad_downcast_is_catchable() {
     // A downcast to the wrong type raises a catchable error rather than
