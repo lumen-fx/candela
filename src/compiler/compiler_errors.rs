@@ -1407,8 +1407,13 @@ pub fn error_invalid_obj_type(
     );
 }
 
+/// Reports a call to a user function whose argument count is outside
+/// `min_args_len..=expected_args_len`. The two differ when trailing parameters
+/// declare defaults, and the message names the range they allow.
+#[allow(clippy::too_many_arguments)]
 pub fn check_args_user_fn(
     args: &[Expr],
+    min_args_len: usize,
     expected_args_len: usize,
     fn_name: &str,
     file_idx: u16,
@@ -1418,7 +1423,12 @@ pub fn check_args_user_fn(
     args_indexes: &[Span],
 ) {
     let args_len = args.len();
-    if args_len != expected_args_len {
+    if args_len < min_args_len || args_len > expected_args_len {
+        let expected = if min_args_len == expected_args_len {
+            expected_args_len.to_string()
+        } else {
+            format!("{min_args_len} to {expected_args_len}")
+        };
         throw_compiler_error(
             &|| {
                 let src = &state.sources[file_idx as usize];
@@ -1441,7 +1451,7 @@ pub fn check_args_user_fn(
                         .with_message(format_args!(
                             "Function {} expects {} arguments but {} arguments were supplied",
                             blue(fn_name),
-                            bold(expected_args_len),
+                            bold(&expected),
                             bold(args.len())
                         ))
                         .with_color(ariadne::Color::Red),
@@ -1475,7 +1485,7 @@ pub fn check_args_user_fn(
             file_idx,
             span,
             &format!(
-                "Function {fn_name} expects {expected_args_len} arguments but {args_len} arguments were supplied"
+                "Function {fn_name} expects {expected} arguments but {args_len} arguments were supplied"
             ),
             "arity_mismatch",
         );

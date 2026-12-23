@@ -59,8 +59,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 thread_local! {
-    /// The functions whose bodies are being compiled, innermost last.
-    static COMPILING_BODIES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// The functions whose bodies are being compiled, innermost last, each with
+    /// the registers its parameters arrive in.
+    static COMPILING_BODIES: RefCell<Vec<(usize, Box<[u16]>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Marks the body of one function as being compiled for as long as it lives,
@@ -68,8 +69,8 @@ thread_local! {
 struct CompilingBody;
 
 impl CompilingBody {
-    fn enter(fn_id: usize) -> Self {
-        COMPILING_BODIES.with(|bodies| bodies.borrow_mut().push(fn_id));
+    fn enter(fn_id: usize, params: &[u16]) -> Self {
+        COMPILING_BODIES.with(|bodies| bodies.borrow_mut().push((fn_id, Box::from(params))));
         Self
     }
 }
@@ -85,7 +86,32 @@ impl Drop for CompilingBody {
 /// calls it answers for its own body and not its caller's.
 #[must_use]
 pub fn body_being_compiled() -> Option<usize> {
-    COMPILING_BODIES.with(|bodies| bodies.borrow().last().copied())
+    COMPILING_BODIES.with(|bodies| bodies.borrow().last().map(|(id, _)| *id))
+}
+
+/// Whether `var` is a parameter of the body being compiled that its function
+/// declares `any`. Such a body is compiled once per argument type its callers
+/// pass, so the variable's static type is the argument's, and a branch written
+/// for another type can be one this call never runs.
+#[must_use]
+pub fn is_any_parameter(var: &Variable, state: &State<'_>) -> bool {
+    COMPILING_BODIES.with(|bodies| {
+        let bodies = bodies.borrow();
+        let Some((fn_id, params)) = bodies.last() else {
+            return false;
+        };
+        let Some(func) = state.fns.get(*fn_id) else {
+            return false;
+        };
+        func.args
+            .iter()
+            .zip(params.iter())
+            .any(|((name, declared), register)| {
+                *name == var.name
+                    && *register == var.register_id
+                    && matches!(declared, Some(DataType::Unknown))
+            })
+    })
 }
 
 /// Whether an argument of type `received` can fit a parameter declared
@@ -251,8 +277,22 @@ pub fn handle_user_function(
             }
         }
     }
+    // A parameter with a default may be left off the end of a call, so the
+    // fewest arguments a call can pass runs up to the last parameter without
+    // one.
+    let min_args_len = match u16::try_from(fn_id)
+        .ok()
+        .and_then(|id| state.generics.fn_defaults(id))
+    {
+        Some(defaults) if defaults.len() == args_len => defaults
+            .iter()
+            .rposition(Option::is_none)
+            .map_or(0, |last| last + 1),
+        _ => args_len,
+    };
     check_args_user_fn(
         args,
+        min_args_len,
         args_len,
         fn_name,
         ctx.file_idx,
@@ -986,7 +1026,7 @@ fn compile_function(
     state.fn_returns.push((shown_name, body_returns));
     state.declared_returns.push(declared_return);
     let parsed = {
-        let _body = CompilingBody::enter(function_id);
+        let _body = CompilingBody::enter(function_id, &args_loc_saved);
         compile_expr(
             fn_code,
             &mut v_temp,
@@ -1194,6 +1234,7 @@ pub fn handle_indirect_call(
     for candidate in state.fn_value_candidates(fn_type) {
         check_args_user_fn(
             args,
+            state.fns[candidate as usize].args.len(),
             state.fns[candidate as usize].args.len(),
             &state.fns[candidate as usize].name.clone(),
             ctx.file_idx,

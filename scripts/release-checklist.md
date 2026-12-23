@@ -22,6 +22,16 @@ has to match: `release.yml` compares the two before it builds anything and
 the install receipt, and `candela --version` all come from the manifest while
 the asset names come from the tag.
 
+Regenerate `THIRD-PARTY-LICENSE` if a dependency changed since the last
+release. Every archive carries it, the std natives archive too, so it covers
+the whole workspace:
+
+```sh
+cargo about generate --workspace --features native about.hbs -o THIRD-PARTY-LICENSE
+```
+
+Commit the result if it changed, and wait for green before you tag.
+
 ## What the tag sets off
 
 `release.yml` checks the tag against the manifest, then calls

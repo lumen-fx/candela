@@ -32,10 +32,12 @@ past the top comes back at the bottom.
 
 A string literal is written in double quotes and may run over several lines.
 Inside it, `\n`, `\t`, `\r` and `\0` stand for a newline, a tab, a carriage
-return and a null character, and `\"` and `\\` for a quote and a backslash. A
-backslash before any other character is kept as written, so `"\d"` is two
-characters. Any other character, accented letters and emoji included, is
-written as itself.
+return and a null character, and `\"` and `\\` for a quote and a backslash.
+`\x41` is the ASCII character with that hex code, from `\x00` to `\x7F`, and
+`\u{1F600}` is the Unicode character with that code, one to six hex digits in
+braces. A backslash before any other character is a compile error at the
+escape, so a regular expression's `\d` is written `"\\d"`. Any other
+character, accented letters and emoji included, is written as itself.
 
 Lists and maps are covered in [Collections](collections.md), functions in
 [Functions](functions.md), tuples in [Tuples](#tuples) below, and your own types
@@ -147,7 +149,20 @@ fn main() {
 
 Where the static type already is a `T`, `as` does nothing. Where it can never
 be one, such as `3 as string`, the downcast is a compile error: that is a
-conversion, `string(3)`.
+conversion, `string(3)`. A parameter declared `any` is the exception: it holds
+whatever each call passes, so a downcast of it is always checked when it runs,
+and a branch written for another type compiles even where a call never takes
+it.
+
+```rust
+fn show(tag: string, value: any) {
+    if tag == "name" {
+        print("name: " + (value as string));
+    } else {
+        print("count: " + string(value as int));
+    }
+}
+```
 
 ## Numbers convert between int and float
 

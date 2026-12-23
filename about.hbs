@@ -3,15 +3,19 @@
     It has been modified by the candela authors. See the NOTICE file. --}}
 Candela depends on the following third-party libraries.
 
+{{!-- A crate with no source is a path crate of this workspace, under the
+    license in LICENSE, so a license only those crates use is skipped. --}}
 {{#each licenses}}
-{{#unless (and (eq (len used_by) 1) (eq used_by.[0].crate.name "candela"))}}
+{{#if used_by.[0].crate.source}}
 --------
 {{name}}
 Used by:
 {{#each used_by}}
+{{#if crate.source}}
 - {{crate.name}} {{crate.version}} - {{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}
+{{/if}}
 {{/each}}
 
 {{{text}}}
-{{/unless}}
+{{/if}}
 {{/each}}

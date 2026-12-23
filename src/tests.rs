@@ -2671,6 +2671,134 @@ pub fn string_escape_quote() {
     );
 }
 
+/// `\x` names an ASCII character by two hex digits and `\u{...}` any Unicode
+/// character by one to six, and an escape no rule knows is a compile error at
+/// the escape instead of text kept as written (#280).
+#[test]
+pub fn string_escapes_by_code_and_unknown_ones() {
+    assert_eq!(
+        run_output(
+            r#"
+            fn main() {
+                print("a\x41b");
+                print("c\u{42}d");
+                print("\u{1F600}".len());
+                print("\x7e\u{e9}\\d");
+            }
+            "#
+        ),
+        "aAb\ncBd\n1\n~\u{e9}\\d\n"
+    );
+    for (src, code, escape) in [
+        (r#"fn main() { print("a\db"); }"#, "unknown_escape", r"\d"),
+        (r#"fn main() { print("\q"); }"#, "unknown_escape", r"\q"),
+        // A character past ASCII after the backslash, which is reported whole.
+        (
+            "fn main() { print(\"\\\u{e9}\"); }",
+            "unknown_escape",
+            "\\\u{e9}",
+        ),
+        (r#"fn main() { print("\x4"); }"#, "malformed_escape", r"\x4"),
+        (
+            r#"fn main() { print("\x80"); }"#,
+            "malformed_escape",
+            r"\x80",
+        ),
+        (r#"fn main() { print("\xg1"); }"#, "malformed_escape", r"\x"),
+        (r#"fn main() { print("\u41"); }"#, "malformed_escape", r"\u"),
+        (
+            r#"fn main() { print("\u{}"); }"#,
+            "malformed_escape",
+            r"\u{}",
+        ),
+        (
+            r#"fn main() { print("\u{D800}"); }"#,
+            "malformed_escape",
+            r"\u{D800}",
+        ),
+        (
+            r#"fn main() { print("\u{110000}"); }"#,
+            "malformed_escape",
+            r"\u{110000}",
+        ),
+        (
+            r#"fn main() { print("\u{1234567}"); }"#,
+            "malformed_escape",
+            r"\u{",
+        ),
+    ] {
+        let d = compile_diag(src, "escape.cdl").unwrap_err();
+        assert_wellformed(&d, src);
+        assert_eq!(d.code, code, "{src}");
+        assert_eq!(&src[d.span.clone()], escape, "{src}: {d:?}");
+    }
+    let d = compile_diag(r#"fn main() { print("a\db"); }"#, "escape.cdl").unwrap_err();
+    assert!(d.message.starts_with(r"\d is not an escape"), "{d:?}");
+}
+
+/// A local used as the condition of an `if` that gives a value keeps its own
+/// value: the comparison that stored it is not folded into the branch (#277).
+#[test]
+pub fn an_if_value_on_a_local_condition_keeps_the_local() {
+    let src = "
+        fn b(x: float) -> bool {
+            let neg = x < 0.0;
+            let v = if neg { 1.0 } else { 2.0 };
+            return neg;
+        }
+        fn c(x: int) -> string {
+            let big = x > 10;
+            let label = if big { \"big\" } else { \"small\" };
+            if big { return label + \" yes\"; }
+            return label + \" no\";
+        }
+        fn d(a: int, b: int) -> bool {
+            let same = a == b;
+            let n = if same || a > b { 1 } else { 2 };
+            print(n);
+            return same;
+        }
+        fn main() {
+            print(b(2.6)); print(b(-2.6));
+            print(c(3)); print(c(30));
+            print(d(1, 1)); print(d(1, 2));
+        }
+    ";
+    assert_eq!(
+        run_output(src),
+        "false\ntrue\nsmall no\nbig yes\n1\ntrue\n2\nfalse\n"
+    );
+}
+
+/// A `for` loop over a recursive call's result reads the caller's own locals in
+/// its body, not the ones the call left behind, and so does a map literal
+/// holding one (#279).
+#[test]
+pub fn a_for_loop_over_a_recursive_call_reads_its_own_locals() {
+    let src = "
+        fn walk(n: int) -> int[] {
+            let out: int[] = [n];
+            if n > 0 {
+                for x in walk(n - 1) {
+                    print(\"n=\" + string(n) + \" x=\" + string(x));
+                    out.push(x);
+                }
+            }
+            return out;
+        }
+        fn depth(n: int) -> {string: int} {
+            if n == 0 { return {\"n\": 0}; }
+            let m = {\"n\": n, \"below\": depth(n - 1)[\"n\"]};
+            return m;
+        }
+        fn main() { print(walk(2)); print(depth(2)); }
+    ";
+    assert_eq!(
+        run_output(src),
+        "n=1 x=0\nn=2 x=1\nn=2 x=0\n[2,1,0]\n{\"n\":2,\"below\":1}\n"
+    );
+}
+
 #[test]
 pub fn empty_range_for_loop() {
     run_and_check_registers!(
@@ -6646,6 +6774,33 @@ fn main() { let s = S { x: 1 }.m(5); print(s); }
 }
 
 #[test]
+pub fn the_arity_error_counts_parameters_with_defaults_as_optional() {
+    for (src, says) in [
+        (
+            "fn f(a: int, b: int = 2) -> int => a + b;\nfn main() { print(f()); }",
+            "Function f expects 1 to 2 arguments but 0 arguments were supplied",
+        ),
+        (
+            "fn f(a: int, b: int = 2) -> int => a + b;\nfn main() { print(f(1, 2, 3)); }",
+            "Function f expects 1 to 2 arguments but 3 arguments were supplied",
+        ),
+        (
+            "fn f(a: int = 1, b: int = 2) -> int => a + b;\nfn main() { print(f(1, 2, 3)); }",
+            "Function f expects 0 to 2 arguments but 3 arguments were supplied",
+        ),
+        (
+            "fn f(a: int, b: int) -> int => a + b;\nfn main() { print(f(1)); }",
+            "Function f expects 2 arguments but 1 arguments were supplied",
+        ),
+    ] {
+        let d = compile_diag(src, "arity.cdl").unwrap_err();
+        assert_wellformed(&d, src);
+        assert_eq!(d.code, "arity_mismatch", "{src}");
+        assert_eq!(d.message, says, "{src}");
+    }
+}
+
+#[test]
 pub fn method_error_duplicate() {
     let src = "
         struct P { x: int }
@@ -8182,6 +8337,39 @@ pub fn any_is_int_false_on_string() {
         ",
         false.into()
     );
+}
+
+/// A parameter declared `any` takes the type each call passes, so a cast on it
+/// that one call rules out is checked where it runs instead of refused: the
+/// branch it sits on may be one that call never takes (#275).
+#[test]
+pub fn a_cast_on_an_any_parameter_is_checked_when_it_runs() {
+    let src = "
+        fn pick(tag: string, value: any) {
+            if tag == \"s\" { print(\"s: \" + (value as string)); } else { print(\"i: \" + string(value as int)); }
+        }
+        fn f(v: any) { let a = v as string; print(a); }
+        fn main() {
+            pick(\"s\", \"hello\");
+            pick(\"i\", 5);
+            try { pick(\"s\", 6); } catch e { print(e); }
+            try { f(5); } catch e { print(e); }
+        }
+    ";
+    assert_eq!(
+        run_output(src),
+        "s: hello\ni: 5\nbad_downcast\nbad_downcast\n"
+    );
+    // A parameter declared with a concrete type still rules the cast out, and
+    // so does a local that shadows an `any` parameter.
+    for src in [
+        "fn f(v: int) { let a = v as string; }\nfn main() { f(5); }",
+        "fn f(v: any) { let v = 5; let a = v as string; }\nfn main() { f(5); }",
+    ] {
+        let d = compile_diag(src, "cast.cdl").unwrap_err();
+        assert_wellformed(&d, src);
+        assert_eq!(d.code, "impossible_downcast", "{src}");
+    }
 }
 
 #[test]

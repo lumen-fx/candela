@@ -158,6 +158,10 @@ enum ParserErr<'a> {
     UnterminatedString,
     /// A `'`, where a string wants a `"`.
     SingleQuote,
+    /// A string escape that starts with a character no escape starts with.
+    UnknownEscape(char),
+    /// A `\x` or `\u` escape whose digits name no character.
+    MalformedEscape(char),
     /// (expected, received)
     UnexpectedToken(Token<'a>, Token<'a>, &'static str),
     /// (expected, received)
@@ -271,6 +275,8 @@ impl ParserErr<'_> {
             ParserErr::FloatLiteralOutOfRange => "float_literal_out_of_range",
             ParserErr::FloatExponentMissingDigits => "float_exponent_missing_digits",
             ParserErr::UnterminatedString => "unterminated_string",
+            ParserErr::UnknownEscape(_) => "unknown_escape",
+            ParserErr::MalformedEscape(_) => "malformed_escape",
             ParserErr::SingleQuote => "single_quote",
             ParserErr::UnexpectedToken(..) | ParserErr::UnexpectedTokenStr(..) => {
                 "unexpected_token"
@@ -334,6 +340,8 @@ const fn lex_err(e: LexErr) -> ParserErr<'static> {
         LexErr::UnterminatedString => ParserErr::UnterminatedString,
         LexErr::SingleQuote => ParserErr::SingleQuote,
         LexErr::ExpansionName => ParserErr::ExpansionName,
+        LexErr::UnknownEscape { escaped, .. } => ParserErr::UnknownEscape(escaped),
+        LexErr::MalformedEscape { kind, .. } => ParserErr::MalformedEscape(kind),
     }
 }
 
@@ -360,6 +368,15 @@ fn throw_parser_error(src: &Source, Span { start, end }: Span, t: ParserErr) -> 
         ParserErr::UnterminatedString => {
             "This string is never closed: the file ends before its closing '\"'"
         }
+        ParserErr::UnknownEscape(escaped) => &format!(
+            "{RED}{BOLD}\\{escaped}{RESET} is not an escape. A string knows {BLUE}{BOLD}\\n \\t \\r \\0 \\\\ \\\"{RESET}, {BLUE}{BOLD}\\x41{RESET} and {BLUE}{BOLD}\\u{{1F600}}{RESET}; write {BLUE}{BOLD}\\\\{RESET} for a backslash"
+        ),
+        ParserErr::MalformedEscape('x') => &format!(
+            "{BLUE}{BOLD}\\x{RESET} takes two hex digits naming an ASCII character, 00 to 7F, as in {BLUE}{BOLD}\\x41{RESET}. Any other character is written {BLUE}{BOLD}\\u{{...}}{RESET}"
+        ),
+        ParserErr::MalformedEscape(_) => &format!(
+            "{BLUE}{BOLD}\\u{RESET} takes one to six hex digits in braces naming a Unicode character, as in {BLUE}{BOLD}\\u{{1F600}}{RESET}"
+        ),
         ParserErr::SingleQuote => &format!(
             "Strings are written in double quotes, as in {BLUE}{BOLD}\"a\"{RESET}. candela has no character type, so a single character is a string too"
         ),
@@ -579,13 +596,22 @@ impl<'a> Parser<'a> {
     #[cold]
     #[inline(never)]
     fn lex_error(&self, span: Span, error: LexErr) -> ! {
-        let span = if error == LexErr::UnterminatedString {
-            Span {
+        let span = match error {
+            LexErr::UnterminatedString => Span {
                 start: span.start,
                 end: span.start + 1,
-            }
-        } else {
-            span
+            },
+            // An escape is reported where it is written, unless the string
+            // came out of a macro, whose errors sit at the invocation.
+            LexErr::UnknownEscape { at, escaped } if self.span_override.is_none() => Span {
+                start: span.start + at,
+                end: span.start + at + 1 + escaped.len_utf8() as u32,
+            },
+            LexErr::MalformedEscape { at, len, .. } if self.span_override.is_none() => Span {
+                start: span.start + at,
+                end: span.start + at + len,
+            },
+            _ => span,
         };
         self.error(span, lex_err(error))
     }

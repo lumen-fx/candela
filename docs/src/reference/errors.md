@@ -40,6 +40,7 @@ Raised while the file is read, before any type is known.
 | Unexpected end of file | The file ends inside a construct |
 | Unknown token | Characters that do not lex, such as a stray symbol |
 | String literal | A string the file ends inside, reported at its opening quote (`unterminated_string`), or a `'`, since strings are written in double quotes (`single_quote`) |
+| String escape | A backslash followed by a character that starts no escape, such as `"\d"`, reported at the escape and naming it (`unknown_escape`), or a `\x` or `\u` escape whose digits name no character, such as `\x80` or `\u{D800}` (`malformed_escape`) |
 | Number literal | An `int` or a `float` literal whose value is past what the type holds, or an exponent marker with no digits after it, as in `1e` |
 | Unclosed delimiter | A `(`, `[` or `{` that is never closed; the report points at the opener |
 | Missing semicolon | A statement not ended with `;`. Only the last expression of a block used as a value leaves it off; at the end of a function body, the report names the `return` that hands the value back |
@@ -134,7 +135,9 @@ instead. See [control flow](../language/control-flow.md#patterns).
 **Arity and argument errors.** Calling a function with too few or too many
 arguments, or with an argument whose type the parameter does not accept, whether
 that type was declared with `name: type` or taken from another call. The report
-labels the declaration as well as the call. A function that declares `-> Type`
+labels the declaration as well as the call. A count error is `arity_mismatch`,
+and for a function whose last parameters declare defaults it names the range of
+counts a call may pass, as in "expects 1 to 2 arguments". A function that declares `-> Type`
 and returns something else is reported against the annotation. A call has the
 type its function declares, so an argument taken from a call is checked against
 the declared return type, not against what the body returns. A dot call that
@@ -216,7 +219,8 @@ no guard has a pattern that always fits, such as a tuple of names. See
 
 **Type test and downcast errors.** A downcast the operand's static type rules
 out, such as `3 as string`, is `impossible_downcast`; the help names the
-conversion. A generic type named after `is` or `as` without its type arguments
+conversion. A downcast of a parameter declared `any` is checked when it runs
+instead, whatever the call passed. A generic type named after `is` or `as` without its type arguments
 is `type_test_needs_arguments`, a variant test on a value that is not an enum
 is `variant_test_not_enum`, and `s.parse<T>()` with a `T` other than `int`,
 `float` or `bool` is `parse_type`. A removed spelling is reported with the one

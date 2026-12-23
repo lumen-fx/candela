@@ -22,7 +22,8 @@ attribution details.
     and enums.
   - Function types, `fn(int, int) -> int`, wherever a type goes.
   - Constants: `true`, `false`, `null`.
-  - Strings with escape sequences (`\n`, `\t`, `\r`, `\\`, `\"`, `\0`).
+  - Strings with escape sequences (`\n`, `\t`, `\r`, `\\`, `\"`, `\0`, `\x41`,
+    `\u{1F600}`).
   - Integer and float literals.
   - Operators, including the `...` variadic marker in `host` blocks and the
     `..` range operator.
