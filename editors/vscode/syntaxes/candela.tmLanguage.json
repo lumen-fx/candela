@@ -299,7 +299,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.candela",
-              "match": "\\\\(?:[nrt0\"\\\\])"
+              "match": "\\\\(?:[nrt0\"\\\\]|x[0-7][0-9A-Fa-f]|u\\{[0-9A-Fa-f]{1,6}\\})"
             }
           ]
         }

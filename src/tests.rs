@@ -2671,6 +2671,71 @@ pub fn string_escape_quote() {
     );
 }
 
+/// `\x` names an ASCII character by two hex digits and `\u{...}` any Unicode
+/// character by one to six, and an escape no rule knows is a compile error at
+/// the escape instead of text kept as written (#280).
+#[test]
+pub fn string_escapes_by_code_and_unknown_ones() {
+    assert_eq!(
+        run_output(
+            r#"
+            fn main() {
+                print("a\x41b");
+                print("c\u{42}d");
+                print("\u{1F600}".len());
+                print("\x7e\u{e9}\\d");
+            }
+            "#
+        ),
+        "aAb\ncBd\n1\n~\u{e9}\\d\n"
+    );
+    for (src, code, escape) in [
+        (r#"fn main() { print("a\db"); }"#, "unknown_escape", r"\d"),
+        (r#"fn main() { print("\q"); }"#, "unknown_escape", r"\q"),
+        // A character past ASCII after the backslash, which is reported whole.
+        (
+            "fn main() { print(\"\\\u{e9}\"); }",
+            "unknown_escape",
+            "\\\u{e9}",
+        ),
+        (r#"fn main() { print("\x4"); }"#, "malformed_escape", r"\x4"),
+        (
+            r#"fn main() { print("\x80"); }"#,
+            "malformed_escape",
+            r"\x80",
+        ),
+        (r#"fn main() { print("\xg1"); }"#, "malformed_escape", r"\x"),
+        (r#"fn main() { print("\u41"); }"#, "malformed_escape", r"\u"),
+        (
+            r#"fn main() { print("\u{}"); }"#,
+            "malformed_escape",
+            r"\u{}",
+        ),
+        (
+            r#"fn main() { print("\u{D800}"); }"#,
+            "malformed_escape",
+            r"\u{D800}",
+        ),
+        (
+            r#"fn main() { print("\u{110000}"); }"#,
+            "malformed_escape",
+            r"\u{110000}",
+        ),
+        (
+            r#"fn main() { print("\u{1234567}"); }"#,
+            "malformed_escape",
+            r"\u{",
+        ),
+    ] {
+        let d = compile_diag(src, "escape.cdl").unwrap_err();
+        assert_wellformed(&d, src);
+        assert_eq!(d.code, code, "{src}");
+        assert_eq!(&src[d.span.clone()], escape, "{src}: {d:?}");
+    }
+    let d = compile_diag(r#"fn main() { print("a\db"); }"#, "escape.cdl").unwrap_err();
+    assert!(d.message.starts_with(r"\d is not an escape"), "{d:?}");
+}
+
 /// A local used as the condition of an `if` that gives a value keeps its own
 /// value: the comparison that stored it is not folded into the branch (#277).
 #[test]

@@ -323,7 +323,7 @@ fn a_line_that_fails_at_run_time_runs_once() {
          fn bump() {{ fs::append(\"{}\", \"x\"); return [1, 2][9]; }}\n\
          bump()\n\
          print(\"after\");\n",
-        counter.display()
+        counter.display().to_string().replace('\\', "\\\\")
     ));
 
     let written = std::fs::read_to_string(&counter).unwrap_or_default();

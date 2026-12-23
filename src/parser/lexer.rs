@@ -6,7 +6,6 @@ use crate::macros::region_len;
 use logos::Lexer;
 use logos::Logos;
 use smol_strc::SmolStr;
-use std::hint::unreachable_unchecked;
 
 impl std::fmt::Display for Token<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -56,6 +55,14 @@ pub enum LexErr {
     /// A name such as `t$1`, which only a macro expansion writes: it is how a
     /// name a macro's template binds stays apart from the names around it.
     ExpansionName,
+    /// A `\` in a string followed by a character that starts no escape, such
+    /// as `\d`. `at` is the backslash's byte offset in the literal.
+    UnknownEscape { at: u32, escaped: char },
+    /// A `\x` or `\u` escape whose digits name no character: `\x` wants two
+    /// hex digits up to `7F`, `\u` one to six in braces naming a Unicode
+    /// scalar value. `at` is the backslash's byte offset in the literal and
+    /// `len` the bytes the escape spans.
+    MalformedEscape { at: u32, len: u32, kind: char },
 }
 
 #[derive(Logos, Debug, PartialEq, Clone, Copy)]
@@ -246,7 +253,7 @@ pub enum Token<'a> {
     /// ->
     Arrow,
 
-    #[regex(r#"\"(?:[^\"\\]|\\.)*\""#, |lex| lex.slice())]
+    #[regex(r#"\"(?:[^\"\\]|\\.)*\""#, read_string)]
     // The same opening with no closing quote, which only wins when the file
     // ends first, so the report names the string rather than a stray symbol.
     #[regex(r#"\"(?:[^\"\\]|\\.)*\\?"#, unterminated_string)]
@@ -375,7 +382,104 @@ fn lex_macro<'a>(lex: &mut Lexer<'a, Token<'a>>) -> MacroToken<'a> {
     }
 }
 
-/// Strips the surrounding quotes & processes escape sequences \n \t \r \\ \" \0
+/// A string literal as written, refused when one of its escapes names no
+/// character, so [`parse_string`] only ever sees escapes it can decode.
+fn read_string<'a>(lex: &Lexer<'a, Token<'a>>) -> Result<&'a str, LexErr> {
+    let s = lex.slice();
+    let mut from = 0;
+    while let Some(i) = memchr::memchr(b'\\', &s.as_bytes()[from..]) {
+        let at = from + i;
+        match read_escape(&s[at + 1..]) {
+            Ok((_, len)) => from = at + 1 + len,
+            Err(bad) => {
+                cold_path();
+                let at = at as u32;
+                return Err(match bad {
+                    BadEscape::Unknown(escaped) => LexErr::UnknownEscape { at, escaped },
+                    BadEscape::Malformed { kind, len } => LexErr::MalformedEscape {
+                        at,
+                        len: len as u32 + 1,
+                        kind,
+                    },
+                });
+            }
+        }
+    }
+    Ok(s)
+}
+
+/// Why an escape names no character.
+enum BadEscape {
+    /// The character after the backslash starts no escape.
+    Unknown(char),
+    /// A `\x` or `\u` (`kind`) whose digits are missing or out of range,
+    /// spanning `len` bytes after the backslash.
+    Malformed { kind: char, len: usize },
+}
+
+/// The character the escape after a `\` stands for, and how many bytes of
+/// `after` it takes: `\n` `\t` `\r` `\0` `\\` `\"`, `\x41` for an ASCII
+/// character, and `\u{1F600}` for any Unicode scalar value.
+fn read_escape(after: &str) -> Result<(char, usize), BadEscape> {
+    let bytes = after.as_bytes();
+    let simple = match bytes.first() {
+        Some(b'n') => '\n',
+        Some(b't') => '\t',
+        Some(b'r') => '\r',
+        Some(b'0') => '\0',
+        Some(b'\\') => '\\',
+        Some(b'"') => '"',
+        Some(b'x') => {
+            let digits = bytes[1..]
+                .iter()
+                .take(2)
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            let code = (digits == 2)
+                .then(|| u8::from_str_radix(&after[1..3], 16).ok())
+                .flatten()
+                .filter(u8::is_ascii);
+            return match code {
+                Some(code) => Ok((char::from(code), 3)),
+                None => Err(BadEscape::Malformed {
+                    kind: 'x',
+                    len: 1 + digits,
+                }),
+            };
+        }
+        Some(b'u') => {
+            let close = (bytes.get(1) == Some(&b'{'))
+                .then(|| bytes[2..].iter().take(7).position(|&b| b == b'}'))
+                .flatten();
+            let code = close
+                .filter(|&n| (1..=6).contains(&n))
+                .map(|n| &after[2..2 + n])
+                .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+                .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+                .and_then(char::from_u32);
+            return match (code, close) {
+                (Some(c), Some(n)) => Ok((c, n + 3)),
+                (_, Some(n)) => Err(BadEscape::Malformed {
+                    kind: 'u',
+                    len: n + 3,
+                }),
+                (_, None) => Err(BadEscape::Malformed {
+                    kind: 'u',
+                    len: if bytes.get(1) == Some(&b'{') { 2 } else { 1 },
+                }),
+            };
+        }
+        _ => {
+            // The literal's pattern puts a character after every backslash.
+            let c = after.chars().next().unwrap_or('\\');
+            return Err(BadEscape::Unknown(c));
+        }
+    };
+    Ok((simple, 1))
+}
+
+/// Strips the surrounding quotes and decodes the escapes. The lexer has
+/// already refused a literal with an escape [`read_escape`] cannot decode.
 pub fn parse_string(s: &str) -> SmolStr {
     let inner = &s[1..s.len() - 1]; // Strip the surrounding quotes
 
@@ -388,47 +492,19 @@ pub fn parse_string(s: &str) -> SmolStr {
     // Find returns the first occurence, so we know that inner[..first_escape] does not contain any escape sequence
     processed.push_str(&inner[..first_escape]);
     let mut to_process = &inner[first_escape..];
-    loop {
-        match memchr::memchr(b'\\', to_process.as_bytes()) {
-            None => {
-                // there are no escape sequences left
-                processed.push_str(to_process);
-                break;
-            }
-            Some(escape_seq_idx) => {
-                processed.push_str(&to_process[..escape_seq_idx]);
-                let after = &to_process[escape_seq_idx + 1..];
-                if after.is_empty() {
-                    processed.push('\\');
-                    break;
-                }
-                let escape_seq = after.as_bytes()[0];
-                if escape_seq == b'n'
-                    || escape_seq == b't'
-                    || escape_seq == b'r'
-                    || escape_seq == b'\\'
-                    || escape_seq == b'"'
-                    || escape_seq == b'0'
-                {
-                    processed.push(match escape_seq {
-                        b'n' => '\n',
-                        b't' => '\t',
-                        b'r' => '\r',
-                        b'\\' => '\\',
-                        b'"' => '"',
-                        b'0' => '\0',
-                        _ => unsafe { unreachable_unchecked() },
-                    });
-                    to_process = &after[1..];
-                } else {
-                    // chars() is used to correctly handle multi-byte characters
-                    let c = after.chars().next().unwrap();
-                    processed.push('\\');
-                    processed.push(c);
-                    to_process = &after[c.len_utf8()..];
-                }
-            }
+    while let Some(escape_seq_idx) = memchr::memchr(b'\\', to_process.as_bytes()) {
+        processed.push_str(&to_process[..escape_seq_idx]);
+        let after = &to_process[escape_seq_idx + 1..];
+        // Every literal handed here went through `read_string`, so an escape
+        // always decodes; a backslash that did not would stay as text.
+        if let Ok((c, len)) = read_escape(after) {
+            processed.push(c);
+            to_process = &after[len..];
+        } else {
+            processed.push('\\');
+            to_process = after;
         }
     }
+    processed.push_str(to_process);
     SmolStr::from(processed)
 }
