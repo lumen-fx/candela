@@ -1,7 +1,22 @@
+# THIRD-PARTY-LICENSE is generated from this file and about.hbs over the whole
+# workspace, the toolchain, the language server and the std native libraries
+# alike, so every archive that ships one of them names what it links:
+#
+#     cargo about generate --workspace --features native about.hbs -o THIRD-PARTY-LICENSE
+#
+# Development dependencies ship in nothing, and the workspace's own crates
+# that never publish are left out with them.
+ignore-dev-dependencies = true
+private = { ignore = true }
+
 accepted = [
     "MIT",
     "CC0-1.0",
     "ISC",
     "Unicode-3.0",
     "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "Zlib",
+    "CDLA-Permissive-2.0",
 ]
