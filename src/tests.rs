@@ -2705,6 +2705,35 @@ pub fn an_if_value_on_a_local_condition_keeps_the_local() {
     );
 }
 
+/// A `for` loop over a recursive call's result reads the caller's own locals in
+/// its body, not the ones the call left behind, and so does a map literal
+/// holding one (#279).
+#[test]
+pub fn a_for_loop_over_a_recursive_call_reads_its_own_locals() {
+    let src = "
+        fn walk(n: int) -> int[] {
+            let out: int[] = [n];
+            if n > 0 {
+                for x in walk(n - 1) {
+                    print(\"n=\" + string(n) + \" x=\" + string(x));
+                    out.push(x);
+                }
+            }
+            return out;
+        }
+        fn depth(n: int) -> {string: int} {
+            if n == 0 { return {\"n\": 0}; }
+            let m = {\"n\": n, \"below\": depth(n - 1)[\"n\"]};
+            return m;
+        }
+        fn main() { print(walk(2)); print(depth(2)); }
+    ";
+    assert_eq!(
+        run_output(src),
+        "n=1 x=0\nn=2 x=1\nn=2 x=0\n[2,1,0]\n{\"n\":2,\"below\":1}\n"
+    );
+}
+
 #[test]
 pub fn empty_range_for_loop() {
     run_and_check_registers!(

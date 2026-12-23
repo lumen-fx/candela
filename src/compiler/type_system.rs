@@ -3046,7 +3046,12 @@ pub fn collect_direct_fn_calls(
             | Expr::Neg(x, _, _)
             | Expr::BitNot(x, _, _)
             | Expr::BoolNeg(x, _, _) => expr_stack.push(x),
-            Expr::ForLoop(_, _, code, _) => expr_stack.extend(code.iter()),
+            // The value a loop walks is computed in the body that holds the
+            // loop, so a call there is a call this function makes.
+            Expr::ForLoop(_, iterable, code, _) => {
+                expr_stack.push(iterable);
+                expr_stack.extend(code.iter());
+            }
             Expr::IntForLoop(_, start, end, code, _, _) => {
                 expr_stack.push(start);
                 expr_stack.push(end);
@@ -3058,6 +3063,12 @@ pub fn collect_direct_fn_calls(
                 expr_stack.push(value);
             }
             Expr::Array(elems, _) => expr_stack.extend(elems.iter()),
+            Expr::Map(entries, _) => {
+                for (key, _, value, _) in entries {
+                    expr_stack.push(key);
+                    expr_stack.push(value);
+                }
+            }
             Expr::Struct(_, fields, _, _, base) => {
                 expr_stack.extend(fields.iter().map(|(_, expr, _, _)| expr));
                 if let Some(base) = base.as_ref().and_then(|b| b.0.base()) {
